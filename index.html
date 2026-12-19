@@ -67,6 +67,8 @@ button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2
     <div class="row"><input type="number" id="gapN" step=".5" min="3" value="6"><span class="hint">jeda minimal untuk animasi ke tengah (detik)</span></div>
     <div><span class="l">Highlight LRC per baris</span><div class="seg" data-k="pl"><button data-v="baris">Per baris</button><button data-v="kata">Per kata (perkiraan)</button></div></div>
     <div><span class="l">Backvokal ( )</span><div class="seg" data-k="bgv"><button data-v="1">Terpisah (kecil)</button><button data-v="0">Baris biasa</button></div></div>
+    <div><span class="l">Rata lirik</span><div class="seg" data-k="al"><button data-v="tengah">Tengah</button><button data-v="kiri">Kiri</button></div></div>
+    <div><span class="l">Efek kata aktif (naik + kilau)</span><div class="seg" data-k="fx"><button data-v="0">Mati</button><button data-v="1">Per kata</button><button data-v="2">Per huruf</button></div></div>
     <div class="fr"><button class="btn" id="vnb">Gambar vinyl</button><span class="hint" id="vnn">Bawaan</span><button class="btn" id="vnx" title="Pakai vinyl bawaan">×</button></div>
     <input type="file" id="vnf" accept="image/*" hidden>
     <div><label class="l" for="vrp">Putaran vinyl <span id="vrpv">18 rpm</span></label><input type="range" id="vrp" min="3" max="45" step="1" value="18"></div>
@@ -381,8 +383,40 @@ function drawScene(ctx,W,H,ts,TL,A,P){
   }
   const ln=P.lines,n=ln.length;
   if(n&&st.la>.004){
-    const Ly=A.lyr,DIM='rgba(255,255,255,.36)',DIMB='rgba(255,255,255,.42)',SUNGB='rgba(255,255,255,.88)';
+    const Ly=A.lyr,left=!!P.left,fxm=P.fx|0,lx=left?Ly.cx-Ly.maxW/2:Ly.cx;
     const LF='700 '+Ly.font+'px '+fam(P,'lyric'),BF='700 '+A.bgF+'px '+fam(P,'lyric');
+    // warna isian satu kata: sapuan highlight dengan tepi lembut
+    const fs=(x,wd,pp,dimC,sungC)=>{
+      if(pp<=0)return dimC;
+      if(pp>=1)return sungC;
+      const f=.4,u=pp*(1+f),g=ctx.createLinearGradient(x,0,x+wd.w,0);
+      g.addColorStop(0,sungC);g.addColorStop(clamp01(u-f),sungC);g.addColorStop(clamp01(u),dimC);g.addColorStop(1,dimC);
+      return g;
+    };
+    // satu kata: highlight + (opsional) naik tipis dan kilau saat dinyanyikan, turun halus setelah selesai
+    const dw=(w,wd,x,ry,fpx,dimA,sungA,flat)=>{
+      const dimC='rgba(255,255,255,'+dimA+')',sungC='rgba(255,255,255,'+sungA.toFixed(3)+')';
+      if(flat){ctx.fillStyle=sungC;ctx.fillText(w.w,x,ry);return}
+      const pp=clamp01((ts-w.s)/Math.max(.05,w.e-w.s)),fall=ts<w.e?1:1-sm((ts-w.e)/.4);
+      if(!fxm||pp<=0||fall<=.003){ctx.fillStyle=fs(x,wd,pp,dimC,sungC);ctx.fillText(w.w,x,ry);return}
+      const L=fpx*.07,gb=fpx*.28;
+      if(fxm===1){
+        const e=sm(pp*5)*fall;
+        ctx.fillStyle=fs(x,wd,pp,dimC,sungC);
+        ctx.shadowColor='rgba(255,255,255,'+(.55*e).toFixed(3)+')';ctx.shadowBlur=gb;
+        ctx.fillText(w.w,x,ry-L*e);
+      }else{
+        const t=w.w,f=.4;
+        for(let k=0;k<t.length;k++){
+          const xk=ctx.measureText(t.slice(0,k)).width,wk=ctx.measureText(t[k]).width;
+          const b=clamp01((pp*(1+f)-(xk+wk/2)/wd.w)/f),e=sm(b)*fall;
+          ctx.fillStyle='rgba(255,255,255,'+lerp(dimA,sungA,b).toFixed(3)+')';
+          ctx.shadowColor='rgba(255,255,255,'+(.55*e).toFixed(3)+')';ctx.shadowBlur=gb;
+          ctx.fillText(t[k],x+xk,ry-L*e);
+        }
+      }
+      ctx.shadowBlur=0;ctx.shadowColor='transparent';
+    };
     const cs=A.cbuf;let acc=0;
     for(let i=0;i<n;i++){
       let ext=0;const bs=ln[i].bgs;
@@ -402,24 +436,13 @@ function drawScene(ctx,W,H,ts,TL,A,P){
       if(m<=.003)continue;
       const l=ln[i],flat=P.flat&&l.plain,act=Math.min(sm((ts-(l.s-.08))/.2),1-sm((ts-(l.e+.05))/.4));
       const dk=Math.abs(yc-Ly.cy)/(H*.15),blur=(1-act)*Math.min(5,dk*1.5)*H/1080,scl=.94+.06*act;
-      const sung='rgba(255,255,255,'+lerp(.36,1,act).toFixed(3)+')';
       ctx.save();ctx.globalAlpha=st.la*m;
       if(blur>.4)ctx.filter='blur('+blur.toFixed(2)+'px)';
-      ctx.translate(Ly.cx,yc);ctx.scale(scl,scl);ctx.font=LF;
+      ctx.translate(lx,yc);ctx.scale(scl,scl);ctx.font=LF;
+      const sA=lerp(.36,1,act);
       for(let r=0;r<rows.length;r++){
-        const row=rows[r],ry=(r+.5-rows.length/2)*A.lh,rx=-row.w/2;
-        for(const wd of row.ws){
-          const w=l.words[wd.i],pp=clamp01((ts-w.s)/Math.max(.05,w.e-w.s)),x=rx+wd.x;
-          if(flat)ctx.fillStyle=sung;
-          else if(pp<=0)ctx.fillStyle=DIM;
-          else if(pp>=1)ctx.fillStyle=sung;
-          else{
-            const f=.4,u=pp*(1+f),g=ctx.createLinearGradient(x,0,x+wd.w,0);
-            g.addColorStop(0,sung);g.addColorStop(clamp01(u-f),sung);g.addColorStop(clamp01(u),DIM);g.addColorStop(1,DIM);
-            ctx.fillStyle=g;
-          }
-          ctx.fillText(w.w,x,ry);
-        }
+        const row=rows[r],ry=(r+.5-rows.length/2)*A.lh,rx=left?0:-row.w/2;
+        for(const wd of row.ws)dw(l.words[wd.i],wd,rx+wd.x,ry,Ly.font,.36,sA,flat);
       }
       const bs=l.bgs;
       if(bs){
@@ -430,18 +453,8 @@ function drawScene(ctx,W,H,ts,TL,A,P){
             const by=hh+pe+o*A.bgGap+o*bm.bh/2,bsc=.88+.12*o,bflat=P.flat&&b.plain;
             ctx.save();ctx.globalAlpha=st.la*m*o;ctx.translate(0,by);ctx.scale(bsc,bsc);ctx.font=BF;
             for(let r=0;r<bm.rows.length;r++){
-              const row=bm.rows[r],ry=(r+.5-bm.rows.length/2)*A.bgLh,rx=-row.w/2;
-              for(const wd of row.ws){
-                const w=b.words[wd.i],pp=clamp01((ts-w.s)/Math.max(.05,w.e-w.s)),x=rx+wd.x;
-                if(bflat||pp>=1)ctx.fillStyle=SUNGB;
-                else if(pp<=0)ctx.fillStyle=DIMB;
-                else{
-                  const f=.4,u=pp*(1+f),g=ctx.createLinearGradient(x,0,x+wd.w,0);
-                  g.addColorStop(0,SUNGB);g.addColorStop(clamp01(u-f),SUNGB);g.addColorStop(clamp01(u),DIMB);g.addColorStop(1,DIMB);
-                  ctx.fillStyle=g;
-                }
-                ctx.fillText(w.w,x,ry);
-              }
+              const row=bm.rows[r],ry=(r+.5-bm.rows.length/2)*A.bgLh,rx=left?0:-row.w/2;
+              for(const wd of row.ws)dw(b.words[wd.i],wd,rx+wd.x,ry,A.bgF,.42,.88,bflat);
             }
             ctx.restore();
           }
@@ -459,7 +472,7 @@ function drawScene(ctx,W,H,ts,TL,A,P){
       for(let k=0;k<3;k++){
         const f=clamp01(fp*3-k);
         ctx.globalAlpha=al*lerp(.3,1,f);ctx.fillStyle='#fff';
-        ctx.beginPath();ctx.arc(Ly.cx+(k-1)*gap,y,r0,0,7);ctx.fill();
+        ctx.beginPath();ctx.arc(left?lx+r0+k*gap:Ly.cx+(k-1)*gap,y,r0,0,7);ctx.fill();
       }
       ctx.globalAlpha=1;
     }
@@ -546,7 +559,7 @@ async function loadMux(root){
  return await import(MUX_URL);
 }
 self.onmessage=async e=>{
- const {W,H,fps,dur,speed,colors,sat,bri,F,k,audio,resume,full,lines,title,artist,minGap,cover,vinyl,fbuf,fnames,flat,rps,vout}=e.data,handles=[];
+ const {W,H,fps,dur,speed,colors,sat,bri,F,k,audio,resume,full,lines,title,artist,minGap,cover,vinyl,fbuf,fnames,flat,rps,vout,left,fx}=e.data,handles=[];
  const closeAll=()=>{for(const h of handles){try{h.close()}catch(_){}}};
  try{
   const root=await navigator.storage.getDirectory(),dir=await root.getDirectoryHandle('job',{create:true});
@@ -569,7 +582,7 @@ self.onmessage=async e=>{
    let out=null,c2=null,TL=null,A=null,PP=null;
    if(full){
     out=new OffscreenCanvas(W,H);c2=out.getContext('2d',{alpha:false});
-    PP={lines,T0:e.data.start,T1:e.data.start+dur,minGap,title,artist,flat,rps,vout,fonts:fnames};
+    PP={lines,T0:e.data.start,T1:e.data.start+dur,minGap,title,artist,flat,rps,vout,left,fx,fonts:fnames};
     for(const fk of ['title','artist','lyric'])if(fbuf&&fbuf[fk]){const ff=new FontFace('UF_'+fk,fbuf[fk],{weight:'100 900'});await ff.load();self.fonts.add(ff)}
     TL=buildTimeline(PP);A=prepareAssets((w,h)=>new OffscreenCanvas(w,h),W,H,cover,PP,vinyl);
     try{cover.close()}catch(_){}
@@ -658,7 +671,7 @@ self.onmessage=async e=>{
 };`;
 
 // ---- UI ----
-const $=id=>document.getElementById(id),S={ratio:'16:9',dur:5,res:1080,fps:60,speed:1,sat:1,bri:0,mode:'def',exp:0,con:0,vib:0,style:0,src:1,start:0,sens:1,vid:0,off:0,gap:6,vrpm:18,vout:2.4,pl:'baris',bgv:1};
+const $=id=>document.getElementById(id),S={ratio:'16:9',dur:5,res:1080,fps:60,speed:1,sat:1,bri:0,mode:'def',exp:0,con:0,vib:0,style:0,src:1,start:0,sens:1,vid:0,off:0,gap:6,vrpm:18,vout:2.4,pl:'baris',bgv:1,al:'tengah',fx:1};
 const RL={1080:'1080p',1440:'2K',2160:'4K'};
 let colors=[[.35,.2,.55],[.75,.3,.45],[.2,.45,.75],[.9,.6,.35],[.3,.25,.4]],name='cover',busy=false;
 const dims=s=>{const[a,b]=S.ratio.split(':').map(Number);let W=s,H=s;if(a>b)W=Math.round(s*a/b/2)*2;else if(a<b)H=Math.round(s*b/a/2)*2;return[W,H]};
@@ -747,7 +760,7 @@ function previewOverlay(){
   if(!S.vid||!COVERBMP){pv.style.opacity=1;if(pvo.width)pctx.clearRect(0,0,pvo.width,pvo.height);return}
   const W=pvo.width,H=pvo.height,T0=S.start,T1=S.start+S.dur,key=[W,H,COVERID,LRCID,VINYLID,FONTID,S.bgv,S.off,S.gap,S.vrpm,S.vout,T0,T1].join('|');
   if(key!==PK){PK=key;PP={lines:shiftLines(LINES0,S.off,S.bgv),T0,T1,minGap:S.gap,rps:S.vrpm/60,vout:S.vout,fonts:fontNames()};PTL=buildTimeline(PP);PA=prepareAssets(mkCanvas,W,H,COVERBMP,PP,VINYLBMP)}
-  PP.title=$('ttl').value;PP.artist=$('art').value;PP.flat=S.pl==='baris';
+  PP.title=$('ttl').value;PP.artist=$('art').value;PP.flat=S.pl==='baris';PP.left=S.al==='kiri';PP.fx=S.fx;
   const ts=AU?au.currentTime:+$('pt').value;
   if(AU){$('pt').value=ts}
   $('ptv').textContent=fmtT(ts);
@@ -816,7 +829,7 @@ async function startRender(J,resume){
     }else if(type==='ERROR'){alert('Render gagal: '+error+'\nKemajuan tersimpan, Anda bisa melanjutkan.');end();checkJob()}
   };
   w.onerror=()=>{alert('Worker berhenti. Kemajuan tersimpan, Anda bisa melanjutkan.');end();checkJob()};
-  w.postMessage({W:J.W,H:J.H,fps:J.fps,dur:s.dur,speed:s.speed,colors:J.colors,sat:s.sat,bri:s.bri,F:J.mus?AU.F:null,k:s.sens,start:s.start,style:s.style,audio,src:s.src?1:0,adj:[s.exp,s.con,s.vib],resume,full:s.vid?1:0,lines,title:J.title,artist:J.artist,minGap:s.gap,cover:bmp,vinyl:vbmp,fbuf,fnames:fontNames(),flat:s.pl==='baris',rps:s.vrpm/60,vout:s.vout},[...(audio?audio.ch.map(c=>c.buffer):[]),...(bmp?[bmp]:[]),...(vbmp?[vbmp]:[]),...ftr]);
+  w.postMessage({W:J.W,H:J.H,fps:J.fps,dur:s.dur,speed:s.speed,colors:J.colors,sat:s.sat,bri:s.bri,F:J.mus?AU.F:null,k:s.sens,start:s.start,style:s.style,audio,src:s.src?1:0,adj:[s.exp,s.con,s.vib],resume,full:s.vid?1:0,lines,title:J.title,artist:J.artist,minGap:s.gap,cover:bmp,vinyl:vbmp,fbuf,fnames:fontNames(),flat:s.pl==='baris',left:s.al==='kiri',fx:s.fx,rps:s.vrpm/60,vout:s.vout},[...(audio?audio.ch.map(c=>c.buffer):[]),...(bmp?[bmp]:[]),...(vbmp?[vbmp]:[]),...ftr]);
 }
 
 async function resumeJob(J){

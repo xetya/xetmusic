@@ -67,6 +67,8 @@ button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2
     <div class="row"><input type="number" id="gapN" step=".5" min="3" value="6"><span class="hint">jeda minimal untuk animasi ke tengah (detik)</span></div>
     <div><span class="l">Highlight LRC per baris</span><div class="seg" data-k="pl"><button data-v="baris">Per baris</button><button data-v="kata">Per kata (perkiraan)</button></div></div>
     <div><span class="l">Backvokal ( )</span><div class="seg" data-k="bgv"><button data-v="1">Terpisah (kecil)</button><button data-v="0">Baris biasa</button></div></div>
+    <div><span class="l">Ending video</span><div class="seg" data-k="en"><button data-v="0">Bersamaan</button><button data-v="1">Berurutan (kebalikan intro)</button></div></div>
+    <div><label class="l" for="tail">Ekor tambahan di akhir <span id="tailv">5 s</span></label><input type="range" id="tail" min="0" max="15" step="1" value="5"><span class="hint">Hanya untuk Ending berurutan, saat rentang video sampai akhir lagu. Video diperpanjang dengan audio hening.</span></div>
     <div><span class="l">Gaya highlight lirik</span><div class="seg" data-k="hs"><button data-v="0">Sapuan kata</button><button data-v="1">Fokus atas</button><button data-v="2">Baris tengah</button></div></div>
     <div><span class="l">Rata lirik</span><div class="seg" data-k="al"><button data-v="tengah">Tengah</button><button data-v="kiri">Kiri</button></div></div>
     <div><span class="l">Glow kata aktif</span><div class="seg" data-k="gl"><button data-v="0">Mati</button><button data-v="1">Nyala</button></div></div>
@@ -243,7 +245,7 @@ function eio(x){x=clamp01(x);return x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2}
 
 // Keadaan layout pada waktu ts: g=fade global, p=0 cover di tengah/1 di kiri, vo=vinyl keluar 0..1, la=alpha lirik, ta=alpha judul
 function stateAt(TL,ts){
-  const st={g:Math.min(sm((ts-TL.T0)/(TL.fi||1.5)),sm((TL.T1-ts)/1.6)),p:1,vo:1,la:1,ta:1,sp:1};
+  const st={g:Math.min(sm((ts-TL.T0)/(TL.fi||1.5)),sm((TL.T1-ts)/(TL.fo||1.6))),p:1,vo:1,la:1,ta:1,sp:1};
   if(!TL.n){st.p=0;st.la=0;st.vo=eio((ts-TL.T0-1.5)/2.2);st.sp=eio((ts-TL.T0-3.7)/1.5);return st}
   for(const s of TL.segs){
     if(ts<s.a||ts>=s.b)continue;
@@ -258,7 +260,12 @@ function stateAt(TL,ts){
       else st.ta=sm((ts-s.t6)/s.tb);
     }else{
       st.la=1-sm((ts-s.a)/s.fo);
-      const u=eio((ts-s.r0)/s.rt);st.p=1-u;st.vo=1-u;st.sp=1-eio((ts-s.r0)/(s.rt*.7));
+      if(s.m){
+        // berurutan: lirik hilang -> vinyl menutup ke dalam -> album geser ke tengah -> fade out
+        st.sp=1-eio((ts-s.a)/s.spd);st.vo=1-eio((ts-s.rv0)/s.rvd);st.p=1-eio((ts-s.sl0)/s.sld);
+      }else{
+        const u=eio((ts-s.r0)/s.rt);st.p=1-u;st.vo=1-u;st.sp=1-eio((ts-s.r0)/(s.rt*.7));
+      }
     }
     break;
   }
@@ -267,7 +274,7 @@ function stateAt(TL,ts){
 
 // Susun segmen intro / jeda / outro dari lirik, plus tabel sudut putar vinyl (dihitung sekali, deterministik)
 function buildTimeline(P){
-  const L=P.lines,n=L.length,T0=P.T0,T1=P.T1,mg=Math.max(3,P.minGap||6),segs=[],sw=[],dots=[];let fiv=1.5;
+  const L=P.lines,n=L.length,T0=P.T0,T1=P.T1,mg=Math.max(3,P.minGap||6),segs=[],sw=[],dots=[];let fiv=1.5,fov=1.6;
   for(let i=0;i<n;i++)sw.push({t:L[i].s-.15,d:.42});
   if(n){
     const b0=L[0].s,d0=b0-T0;
@@ -290,8 +297,15 @@ function buildTimeline(P){
             sw[i]={t:me+fo+.05,d:.01};
           }else if(ns-me>=3)dots.push({a:me+.3,b:ns,i,pin:1});
         }else if(T1-me>=3.5){
-          const d=T1-me,FO=.7,RT=2.2,k=d<FO+RT+.5?d/(FO+RT+.5):1;
-          segs.push({k:'outro',a:me,b:T1,fo:FO*k,r0:me+.5*k,rt:RT*k});
+          if(P.en){
+            const FO=1,SPD=1.2,RV=P.vout||4,SLD=2,FE=P.fin||3,need=Math.max(FO,SPD)+RV+SLD+FE,d=T1-me,k=d<need?d/need:1;
+            const rv0=me+Math.max(FO,SPD)*k,sl0=rv0+RV*k;
+            segs.push({k:'outro',m:1,a:me,b:T1,fo:FO*k,spd:SPD*k,rv0,rvd:RV*k,sl0,sld:SLD*k});
+            fov=FE*k;
+          }else{
+            const d=T1-me,FO=.7,RT=2.2,k=d<FO+RT+.5?d/(FO+RT+.5):1;
+            segs.push({k:'outro',a:me,b:T1,fo:FO*k,r0:me+.5*k,rt:RT*k});
+          }
         }
       }
       if(i<n)me=Math.max(me,L[i].e);
@@ -300,7 +314,7 @@ function buildTimeline(P){
     for(let i=1;i<n;i++){const nx=i+1<n?sw[i+1].t-sw[i].t:9;sw[i].d=Math.max(.01,Math.min(sw[i].d,nx))}
   }
   const dotAt={};for(const d of dots)dotAt[d.i]=d;
-  const TL={T0,T1,n,segs,sw,dots,dotAt,fi:fiv};
+  const TL={T0,T1,n,segs,sw,dots,dotAt,fi:fiv,fo:fov};
   const h=1/60,N=Math.max(3,Math.ceil((T1-T0)/h)+2),cum=new Float32Array(N);
   let prev=stateAt(TL,T0).sp;
   for(let j=1;j<N;j++){const v=stateAt(TL,T0+j*h).sp;cum[j]=cum[j-1]+(prev+v)*.5*h;prev=v}
@@ -590,7 +604,7 @@ async function loadMux(root){
  return await import(MUX_URL);
 }
 self.onmessage=async e=>{
- const {W,H,fps,dur,speed,colors,sat,bri,F,k,audio,resume,full,lines,title,artist,minGap,cover,vinyl,fbuf,fnames,flat,rps,vout,fin,hold,tsz,lsz,gl,hs,left,fx}=e.data,handles=[];
+ const {W,H,fps,dur,speed,colors,sat,bri,F,k,audio,resume,full,lines,title,artist,minGap,cover,vinyl,fbuf,fnames,flat,rps,vout,fin,hold,tsz,lsz,gl,hs,en,left,fx}=e.data,handles=[];
  const closeAll=()=>{for(const h of handles){try{h.close()}catch(_){}}};
  try{
   const root=await navigator.storage.getDirectory(),dir=await root.getDirectoryHandle('job',{create:true});
@@ -613,7 +627,7 @@ self.onmessage=async e=>{
    let out=null,c2=null,TL=null,A=null,PP=null;
    if(full){
     out=new OffscreenCanvas(W,H);c2=out.getContext('2d',{alpha:false});
-    PP={lines,T0:e.data.start,T1:e.data.start+dur,minGap,title,artist,flat,rps,vout,fin,hold,tsz,lsz,gl,hs,left,fx,fonts:fnames};
+    PP={lines,T0:e.data.start,T1:e.data.start+dur,minGap,title,artist,flat,rps,vout,fin,hold,tsz,lsz,gl,hs,en,left,fx,fonts:fnames};
     for(const fk of ['title','artist','lyric'])if(fbuf&&fbuf[fk]){const ff=new FontFace('UF_'+fk,fbuf[fk],{weight:'100 900'});await ff.load();self.fonts.add(ff)}
     TL=buildTimeline(PP);A=prepareAssets((w,h)=>new OffscreenCanvas(w,h),W,H,cover,PP,vinyl);
     try{cover.close()}catch(_){}
@@ -702,7 +716,8 @@ self.onmessage=async e=>{
 };`;
 
 // ---- UI ----
-const $=id=>document.getElementById(id),S={ratio:'16:9',dur:5,res:1080,fps:60,speed:1,sat:1,bri:0,mode:'def',exp:0,con:0,vib:0,style:0,src:1,start:0,sens:1,vid:0,off:0,gap:6,vrpm:18,vout:4,fin:3,hold:0,hs:0,tsz:.72,lsz:1,gl:0,pl:'baris',bgv:1,al:'tengah',fx:1};
+const tailOn=()=>S.vid&&S.en&&AU&&S.start+S.dur>=AU.dur-1.5?(S.tail||0):0;
+const $=id=>document.getElementById(id),S={ratio:'16:9',dur:5,res:1080,fps:60,speed:1,sat:1,bri:0,mode:'def',exp:0,con:0,vib:0,style:0,src:1,start:0,sens:1,vid:0,off:0,gap:6,vrpm:18,vout:4,fin:3,hold:0,hs:0,en:0,tail:5,tsz:.72,lsz:1,gl:0,pl:'baris',bgv:1,al:'tengah',fx:1};
 const RL={1080:'1080p',1440:'2K',2160:'4K'};
 let colors=[[.35,.2,.55],[.75,.3,.45],[.2,.45,.75],[.9,.6,.35],[.3,.25,.4]],name='cover',busy=false;
 const dims=s=>{const[a,b]=S.ratio.split(':').map(Number);let W=s,H=s;if(a>b)W=Math.round(s*a/b/2)*2;else if(a<b)H=Math.round(s*b/a/2)*2;return[W,H]};
@@ -713,7 +728,7 @@ function sync(){
   const[W,H]=dims(S.res),[pw,ph]=dims(S.vid?540:360);$('dm').textContent=`${W}×${H}`;
   if(pv.width!==pw||pv.height!==ph){pv.width=pw;pv.height=ph}
   if(pvo.width!==pw||pvo.height!==ph){pvo.width=pw;pvo.height=ph}
-  document.body.classList.toggle('full',!!S.vid);$('pt').min=S.start;$('pt').max=S.start+S.dur;
+  document.body.classList.toggle('full',!!S.vid);$('pt').min=S.start;$('pt').max=S.start+S.dur+tailOn();
   colors.slice(0,3).forEach((c,i)=>document.documentElement.style.setProperty('--c'+i,`rgb(${c.map(v=>v*255|0)})`));
 }
 document.querySelectorAll('.seg').forEach(g=>g.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||busy)return;S[g.dataset.k]=isNaN(b.dataset.v)?b.dataset.v:+b.dataset.v;sync()}));
@@ -764,6 +779,7 @@ $('pt').oninput=e=>{if(AU)au.currentTime=+e.target.value};
 
 $('vrp').oninput=e=>{S.vrpm=+e.target.value;$('vrpv').textContent=S.vrpm+' rpm'};
 $('lsz').oninput=e=>{S.lsz=+e.target.value;$('lszv').textContent=Math.round(S.lsz*100)+'%'};
+$('tail').oninput=e=>{S.tail=+e.target.value;$('tailv').textContent=S.tail+' s'};
 $('tsz').oninput=e=>{S.tsz=+e.target.value;$('tszv').textContent=Math.round(S.tsz*100)+'%'};
 $('fin').oninput=e=>{S.fin=+e.target.value;$('finv').textContent=S.fin.toFixed(1)+' s'};
 $('hld').oninput=e=>{S.hold=+e.target.value;$('hldv').textContent=S.hold.toFixed(1)+' s'};
@@ -793,9 +809,9 @@ const mkCanvas=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.heig
 let PK='',PA=null,PTL=null,PP=null;
 function previewOverlay(){
   if(!S.vid||!COVERBMP){pv.style.opacity=1;if(pvo.width)pctx.clearRect(0,0,pvo.width,pvo.height);return}
-  const W=pvo.width,H=pvo.height,T0=S.start,T1=S.start+S.dur,key=[W,H,COVERID,LRCID,VINYLID,FONTID,S.bgv,S.off,S.gap,S.vrpm,S.vout,S.fin,S.hold,S.tsz,S.lsz,T0,T1].join('|');
-  if(key!==PK){PK=key;PP={lines:shiftLines(LINES0,S.off,S.bgv),T0,T1,minGap:S.gap,rps:S.vrpm/60,vout:S.vout,fin:S.fin,hold:S.hold,tsz:S.tsz,lsz:S.lsz,fonts:fontNames()};PTL=buildTimeline(PP);PA=prepareAssets(mkCanvas,W,H,COVERBMP,PP,VINYLBMP)}
-  PP.title=$('ttl').value;PP.artist=$('art').value;PP.flat=S.pl==='baris';PP.left=S.al==='kiri';PP.fx=S.fx;PP.hs=S.hs;PP.gl=S.gl;
+  const W=pvo.width,H=pvo.height,T0=S.start,T1=S.start+S.dur+tailOn(),key=[W,H,COVERID,LRCID,VINYLID,FONTID,S.bgv,S.off,S.gap,S.vrpm,S.vout,S.fin,S.hold,S.tsz,S.lsz,S.en,T0,T1].join('|');
+  if(key!==PK){PK=key;PP={lines:shiftLines(LINES0,S.off,S.bgv),T0,T1,minGap:S.gap,rps:S.vrpm/60,vout:S.vout,fin:S.fin,hold:S.hold,tsz:S.tsz,lsz:S.lsz,en:S.en,fonts:fontNames()};PTL=buildTimeline(PP);PA=prepareAssets(mkCanvas,W,H,COVERBMP,PP,VINYLBMP)}
+  PP.title=$('ttl').value;PP.artist=$('art').value;PP.flat=S.pl==='baris';PP.left=S.al==='kiri';PP.fx=S.fx;PP.hs=S.hs;PP.gl=S.gl;PP.en=S.en;
   const ts=AU?au.currentTime:+$('pt').value;
   if(AU){$('pt').value=ts}
   $('ptv').textContent=fmtT(ts);
@@ -849,7 +865,7 @@ async function startRender(J,resume){
       for(const k of ['title','artist','lyric'])if(FONTS[k]){const b=await FONTS[k].file.arrayBuffer();fbuf[k]=b;ftr.push(b)}
     }catch(_){busy=false;return alert('Cover, vinyl, atau font tidak bisa dibaca untuk render.')}
   }
-  if(AU&&J.inc){const i0=Math.floor(s.start*AU.sr),i1=Math.min(AU.ch[0].length,i0+Math.ceil(s.dur*AU.sr));if(i1>i0)audio={sr:AU.sr,ch:AU.ch.map(c=>c.slice(i0,i1))}}
+  if(AU&&J.inc){const i0=Math.floor(s.start*AU.sr),i1=Math.min(AU.ch[0].length,i0+Math.ceil(s.dur*AU.sr));if(i1>i0){let ch=AU.ch.map(c=>c.slice(i0,i1));const need=Math.ceil(s.dur*AU.sr);if(ch[0].length<need)ch=ch.map(c=>{const o=new Float32Array(need);o.set(c);return o});audio={sr:AU.sr,ch}}}
   const prog=p=>{$('bar').firstChild.style.width=p+'%';$('pct').textContent=p+'%'};
   $('rs').hidden=true;prog(0);$('ov').classList.add('on');wake();
   await cacheMux();
@@ -864,7 +880,7 @@ async function startRender(J,resume){
     }else if(type==='ERROR'){alert('Render gagal: '+error+'\nKemajuan tersimpan, Anda bisa melanjutkan.');end();checkJob()}
   };
   w.onerror=()=>{alert('Worker berhenti. Kemajuan tersimpan, Anda bisa melanjutkan.');end();checkJob()};
-  w.postMessage({W:J.W,H:J.H,fps:J.fps,dur:s.dur,speed:s.speed,colors:J.colors,sat:s.sat,bri:s.bri,F:J.mus?AU.F:null,k:s.sens,start:s.start,style:s.style,audio,src:s.src?1:0,adj:[s.exp,s.con,s.vib],resume,full:s.vid?1:0,lines,title:J.title,artist:J.artist,minGap:s.gap,cover:bmp,vinyl:vbmp,fbuf,fnames:fontNames(),flat:s.pl==='baris',left:s.al==='kiri',fx:s.fx,rps:s.vrpm/60,vout:s.vout,fin:s.fin,hold:s.hold,tsz:s.tsz,lsz:s.lsz,gl:s.gl,hs:s.hs},[...(audio?audio.ch.map(c=>c.buffer):[]),...(bmp?[bmp]:[]),...(vbmp?[vbmp]:[]),...ftr]);
+  w.postMessage({W:J.W,H:J.H,fps:J.fps,dur:s.dur,speed:s.speed,colors:J.colors,sat:s.sat,bri:s.bri,F:J.mus?AU.F:null,k:s.sens,start:s.start,style:s.style,audio,src:s.src?1:0,adj:[s.exp,s.con,s.vib],resume,full:s.vid?1:0,lines,title:J.title,artist:J.artist,minGap:s.gap,cover:bmp,vinyl:vbmp,fbuf,fnames:fontNames(),flat:s.pl==='baris',left:s.al==='kiri',fx:s.fx,rps:s.vrpm/60,vout:s.vout,fin:s.fin,hold:s.hold,tsz:s.tsz,lsz:s.lsz,gl:s.gl,hs:s.hs,en:s.en},[...(audio?audio.ch.map(c=>c.buffer):[]),...(bmp?[bmp]:[]),...(vbmp?[vbmp]:[]),...ftr]);
 }
 
 async function resumeJob(J){
@@ -890,7 +906,7 @@ async function resumeJob(J){
     $('ttl').value=J.title||'';$('art').value=J.artist||'';$('offN').value=J.S.off;$('gapN').value=J.S.gap;
   }
   Object.assign(S,J.S);colors=J.colors;name=J.name;
-  [['spd',S.speed],['sat',S.sat],['bri',S.bri*100],['exp',S.exp],['con',S.con*100],['vib',S.vib*100],['sen',S.sens],['vrp',S.vrpm],['vou',S.vout],['fin',S.fin??3],['hld',S.hold??0],['tsz',S.tsz??.72],['lsz',S.lsz??1]].forEach(([id,v])=>{$(id).value=v;$(id).dispatchEvent(new Event('input'))});
+  [['spd',S.speed],['sat',S.sat],['bri',S.bri*100],['exp',S.exp],['con',S.con*100],['vib',S.vib*100],['sen',S.sens],['vrp',S.vrpm],['vou',S.vout],['fin',S.fin??3],['hld',S.hold??0],['tsz',S.tsz??.72],['lsz',S.lsz??1],['tail',S.tail??5]].forEach(([id,v])=>{$(id).value=v;$(id).dispatchEvent(new Event('input'))});
   Object.assign(S,J.S);sync();
   startRender(J,true);
 }
@@ -912,7 +928,7 @@ $('go').onclick=async()=>{
   if(S.vid&&!COVERFILE)return alert('Pilih gambar cover dulu untuk Video lengkap.');
   if(S.vid&&!LINES0.length&&!confirm('Belum ada lirik. Render tanpa lirik?'))return;
   if(await readJob()&&!confirm('Masih ada render tersimpan (terputus atau belum dibuang). Mulai render baru dan buang yang lama?'))return;
-  const[W,H]=dims(S.res),J={S:{...S},colors,name,W,H,fps:S.fps,label:RL[S.res],mus,hasAU:!!AU,inc:$('inc').checked,audioName:AUFILE?AUFILE.name:'',lrc:S.vid?LRCTXT:'',title:$('ttl').value,artist:$('art').value,hasVinyl:!!(S.vid&&VINYLFILE),fonts:{title:FONTS.title?FONTS.title.file.name:'',artist:FONTS.artist?FONTS.artist.file.name:'',lyric:FONTS.lyric?FONTS.lyric.file.name:''}};
+  const[W,H]=dims(S.res),J={S:{...S,dur:S.dur+tailOn()},colors,name,W,H,fps:S.fps,label:RL[S.res],mus,hasAU:!!AU,inc:$('inc').checked,audioName:AUFILE?AUFILE.name:'',lrc:S.vid?LRCTXT:'',title:$('ttl').value,artist:$('art').value,hasVinyl:!!(S.vid&&VINYLFILE),fonts:{title:FONTS.title?FONTS.title.file.name:'',artist:FONTS.artist?FONTS.artist.file.name:'',lyric:FONTS.lyric?FONTS.lyric.file.name:''}};
   try{await dropJob();const d=await jobDir(true);await putFile(d,'cfg.json',JSON.stringify(J));if(AU&&AUFILE)await putFile(d,'audio.bin',AUFILE);if(S.vid&&COVERFILE)await putFile(d,'cover.bin',COVERFILE);if(S.vid&&VINYLFILE)await putFile(d,'vinyl.bin',VINYLFILE);if(S.vid)for(const k of ['title','artist','lyric'])if(FONTS[k])await putFile(d,'font_'+k+'.bin',FONTS[k].file)}catch(x){return alert('Gagal menyiapkan penyimpanan: '+x.message)}
   startRender(J,false);
 };

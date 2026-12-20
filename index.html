@@ -444,7 +444,10 @@ function drawScene(ctx,W,H,ts,TL,A,P){
       for(let j=1;j<n;j++){
         const w=TL.sw[j];if(ts<w.t)break;
         let u=1;
-        if(w.d>.1){const x=clamp01((ts-w.t-Math.min(.3,.035*Math.max(0,i-j)))/w.d);u=1-(1-x)*(1-x)*(1-x)}
+        if(w.d>.1){
+          if(hs===2){const x=clamp01((ts-w.t-Math.min(.3,.022*Math.max(0,i-j)))/(w.d*1.57));u=(1-Math.exp(-5.5*x))/(1-Math.exp(-5.5))}
+          else{const x=clamp01((ts-w.t-Math.min(.3,.035*Math.max(0,i-j)))/w.d);u=1-(1-x)*(1-x)*(1-x)}
+        }
         f+=(cs[j]-cs[j-1])*u;
       }
       return f;
@@ -455,10 +458,15 @@ function drawScene(ctx,W,H,ts,TL,A,P){
       if(yc+hh+A.bgTot[i]<Ly.top-.05*H||yc-hh>H)continue;
       const m=sm((yc-Ly.top)/(.1*H))*sm((.99*H-yc)/(.09*H));
       if(m<=.003)continue;
-      const l=ln[i],flat=hs===2||(P.flat&&l.plain),act=Math.min(sm((ts-(l.s-.08))/.2),1-sm((ts-(l.e+.05))/.4));
-      let pf=1,dy=0;
-      if(hs===2){const q=sm((ts-(l.e+.02))/.4);pf=1-q;dy=-q*A.lh*.6;if(pf<=.003)continue}
-      const dk=Math.abs(yc-CYA)/(H*.15),blur=(1-act)*Math.min(hs===1?6.5:5,dk*(hs===1?1.9:1.5))*H/1080,scl=hs===2?1:.94+.06*act;
+      const l=ln[i],flat=hs===2||(P.flat&&l.plain);
+      let pf=1,dy=0,act;
+      if(hs===2){
+        const tn=i+1<n?TL.sw[i+1].t:l.e+.05,td=TL.dotAt[i+1]?Math.min(tn,l.e+.3):tn;
+        act=Math.min(sm((ts-TL.sw[i].t)/.3),ts<td?1:Math.exp(-(ts-td)/.05));
+        pf=ts<tn?1:1-sm((ts-tn)/.6);
+        if(pf<=.003)continue;
+      }else act=Math.min(sm((ts-(l.s-.08))/.2),1-sm((ts-(l.e+.05))/.4));
+      const dk=Math.abs(yc-CYA)/(H*.15),blur=hs===2?0:(1-act)*Math.min(hs===1?6.5:5,dk*(hs===1?1.9:1.5))*H/1080,scl=hs===2?1:.94+.06*act;
       ctx.save();ctx.globalAlpha=st.la*m*pf;
       if(blur>.4)ctx.filter='blur('+blur.toFixed(2)+'px)';
       ctx.translate(lx,yc+dy);ctx.scale(scl,scl);ctx.font=LF;

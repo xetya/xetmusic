@@ -466,7 +466,7 @@ function drawScene(ctx,W,H,ts,TL,A,P){
         pf=ts<tn?1:1-sm((ts-tn)/.6);
         if(pf<=.003)continue;
       }else act=Math.min(sm((ts-(l.s-.08))/.2),1-sm((ts-(l.e+.05))/.4));
-      const dk=Math.abs(yc-CYA)/(H*.15),blur=hs===2?0:(1-act)*Math.min(hs===1?6.5:5,dk*(hs===1?1.9:1.5))*H/1080,scl=hs===2?1:.94+.06*act;
+      const dk=Math.abs(yc-CYA)/(H*.15),blur=(1-act)*Math.min(hs===1?6.5:5,dk*(hs===1?1.9:1.5))*H/1080,scl=hs===2?1:.94+.06*act;
       ctx.save();ctx.globalAlpha=st.la*m*pf;
       if(blur>.4)ctx.filter='blur('+blur.toFixed(2)+'px)';
       ctx.translate(lx,yc+dy);ctx.scale(scl,scl);ctx.font=LF;
